@@ -7,9 +7,11 @@ import {
   PRESETS,
   PROVIDER_NAME,
   call,
+  CONTINUE_TEXT,
   combinedUsage,
   explain,
   liveUsage,
+  usageLimitHit,
   prefsOf,
   presetOf,
   presetsFor,
@@ -79,6 +81,12 @@ export default function App() {
   const [dismissed, setDismissed] = useState<string[]>([]);
   const [enterToSend, setEnterToSend] = useStoredFlag("enterToSend", true);
   const [dictationSend, setDictationSend] = useStoredFlag("dictationSend", false);
+  // Off unless chosen in Accounts & usage: carry on by itself on another signed-in account at a limit.
+  const [autoContinue, setAutoContinue] = useStoredFlag("autoContinue", false);
+  /** Accounts already used for the current message, so the app never goes round in circles. */
+  const autoTried = useRef<Set<string>>(new Set());
+  const autoRunning = useRef(false);
+  const [autoNote, setAutoNote] = useState("");
   const [mic, setMic] = useState<"idle" | "recording" | "working">("idle");
   const [micTime, setMicTime] = useState(0);
   const recorder = useRef<Recorder | null>(null);
@@ -160,9 +168,9 @@ export default function App() {
    * Makes another account the one in use and keeps the conversation going there: Claude reopens
    * the same chat; Codex gets the last messages along with the next message.
    */
-  async function switchTo(id: string) {
+  async function switchTo(id: string, auto = false): Promise<boolean> {
     setSwitcher(false);
-    if (id === activeAccount?.id) return;
+    if (id === activeAccount?.id) return false;
     setError("");
     setPending(true);
     let reopen: string | null = null;
@@ -172,13 +180,14 @@ export default function App() {
     } catch (e) {
       setError(String(e));
       await refresh().catch(() => {});
-      return;
+      return false;
     } finally {
       setPending(false);
     }
-    if (!(await run("connect"))) return;
-    if (reopen) await run("open_thread", { id: reopen, more: false });
-    else if ((await call<Snapshot>("snapshot")).carryover) setText((t) => (t.trim() ? t : "Please continue where we left off."));
+    if (!(await run("connect"))) return false;
+    if (reopen) return run("open_thread", { id: reopen, more: false });
+    if (!auto && (await call<Snapshot>("snapshot")).carryover) setText((t) => (t.trim() ? t : CONTINUE_TEXT));
+    return true;
   }
 
   // Connect once at start (and the button stays available) so students go straight to chatting.
@@ -339,6 +348,8 @@ export default function App() {
       return;
     }
     setQueued(false);
+    autoTried.current.clear();
+    setAutoNote("");
     if (!s?.threadId && !(await run("open_thread", { id: null, more: false }))) return;
     const sent = text;
     setFollow(true);
@@ -436,6 +447,34 @@ export default function App() {
 
   const errText = error || s?.error || "";
   const info = errText ? explain(errText, provider) : null;
+  /** With "continue automatically" on: the next signed-in account to carry on with, if any is left. */
+  const autoSpare =
+    autoContinue && usageLimitHit(errText, activeAccount?.usage)
+      ? sameKind
+          .filter((a) => a.id !== activeAccount?.id && a.email && !liveUsage(a.usage)?.limitReached && !autoTried.current.has(a.id))
+          .sort((a, b) => (liveUsage(a.usage)?.primary?.usedPercent ?? 0) - (liveUsage(b.usage)?.primary?.usedPercent ?? 0))[0]
+      : undefined;
+  useEffect(() => {
+    if (!autoSpare || !activeAccount || autoRunning.current || locked || !connected || s?.approvals.length) return;
+    autoRunning.current = true;
+    const to = autoSpare;
+    const from = activeAccount;
+    const hadChat = !!s?.items.some((i) => i.type === "userMessage");
+    autoTried.current.add(from.id).add(to.id);
+    (async () => {
+      try {
+        if (!(await switchTo(to.id, true))) return;
+        setAutoNote(`"${from.label}" reached its usage limit, so the app carried on with "${to.label}".`);
+        if (!hadChat) return;
+        const now = await call<Snapshot>("snapshot");
+        if (!now.threadId && !(await run("open_thread", { id: null, more: false }))) return;
+        setFollow(true);
+        await run("send_turn", { text: CONTINUE_TEXT });
+      } finally {
+        autoRunning.current = false;
+      }
+    })();
+  }, [autoSpare?.id, locked, connected, s?.approvals.length]);
   const notices = (s?.notices || []).filter((n) => !dismissed.includes(n.id));
   const preset = config ? presetOf(config) : "ask";
   const modelValue = (provider === "claude" ? config?.claudeModel : config?.model) || "";
@@ -896,6 +935,17 @@ export default function App() {
                 </button>
               </div>
             ))}
+            {autoNote && (
+              <div className="notice info" role="status">
+                <div>
+                  <strong>Continued on another account</strong>
+                  <span>{autoNote} You can turn this off in Accounts & usage.</span>
+                </div>
+                <button className="icon-button" aria-label="Dismiss" onClick={() => setAutoNote("")}>
+                  ×
+                </button>
+              </div>
+            )}
             {info && (
               <div role="alert" className="notice error">
                 <div>
@@ -1243,7 +1293,16 @@ export default function App() {
       {dialog === "advanced" && s && (
         <AdvancedDialog s={s} run={run} locked={locked} onSave={savePrefs} onClose={() => setDialog(null)} />
       )}
-      {dialog === "accounts" && s && <AccountsDialog s={s} run={run} locked={locked} onClose={() => setDialog(null)} />}
+      {dialog === "accounts" && s && (
+        <AccountsDialog
+          s={s}
+          run={run}
+          locked={locked}
+          onClose={() => setDialog(null)}
+          autoContinue={autoContinue}
+          setAutoContinue={setAutoContinue}
+        />
+      )}
       {patch && (
         <Modal title={patch.title} onClose={() => setPatch(null)}>
           <p className="hint">Patch supplied by the AI · read only</p>

@@ -454,6 +454,48 @@ try {
       f.carryover = false;
     });
   });
+  await check("Continue automatically: off by default; when on, a limit moves to another account once and carries on", async () => {
+    await clearCalls();
+    const second = `{ id: "codex-2", provider: "codex", label: "Second ChatGPT", email: "second@school.edu", plan: "plus", usage: { primary: { usedPercent: 5, windowMins: 300, resetsAt: null }, secondary: null }, usageAt: null }`;
+    // A brief "slow down" from the server is not a spent allowance, and the option is off anyway.
+    await update(`(f) => { f.config.accounts.push(${second}); f.error = "You've hit your usage limit. Try again later."; }`);
+    await page.getByText("Usage limit reached").waitFor();
+    await page.waitForTimeout(400);
+    if ((await calls("switch_account")).length) throw Error("switched accounts although the option is off");
+    await update((f) => {
+      f.error = null;
+    });
+    await page.locator(".usage-meter").click();
+    await page.getByRole("heading", { name: "Accounts & usage" }).waitFor();
+    const option = page.getByRole("checkbox", { name: /continue on another signed-in account automatically/ });
+    if (await option.isChecked()) throw Error("the option must start off");
+    await option.check();
+    await page.getByRole("button", { name: "Close dialog" }).click();
+    await update((f) => {
+      f.error = "Too many requests (429). Please slow down.";
+    });
+    await page.waitForTimeout(400);
+    if ((await calls("switch_account")).length) throw Error("switched accounts for a brief slow-down");
+    await update((f) => {
+      f.error = "You've hit your usage limit. Try again later.";
+    });
+    await page.waitForFunction(() => window.__testCalls.some((c) => c.command === "send_turn"), null, { timeout: 5000 });
+    if ((await calls("switch_account"))[0]?.args?.id !== "codex-2") throw Error("did not move to the other account");
+    if ((await calls("send_turn"))[0]?.args?.text !== "Please continue where we left off.") throw Error("did not carry the conversation on");
+    await page.getByText("Continued on another account").waitFor();
+    // The limit notice is still in the fixture: every account has now been tried, so nothing more happens.
+    await page.waitForTimeout(600);
+    if ((await calls("switch_account")).length !== 1) throw Error(`went round again: ${(await calls("switch_account")).length} switches`);
+    if ((await calls("send_turn")).length !== 1) throw Error("sent the continue message more than once");
+    await page.locator(".usage-meter").click();
+    await page.getByRole("checkbox", { name: /continue on another signed-in account automatically/ }).uncheck();
+    await page.getByRole("button", { name: "Close dialog" }).click();
+    await page.locator(".notice.info", { hasText: "Continued on another account" }).getByRole("button", { name: "Dismiss" }).click();
+    await update((f) => {
+      f.config.accounts = f.config.accounts.filter((a) => a.id !== "codex-2");
+      f.error = null;
+    });
+  });
   await check("Microphone opens Programming tools when Dictation is not set up", async () => {
     await page.getByRole("button", { name: "Dictate with the microphone" }).click();
     await page.getByRole("heading", { name: "Programming tools" }).waitFor();

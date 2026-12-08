@@ -76,9 +76,12 @@ an LLM API itself, scrape terminal output, grant access on its own, or expose an
 
 ## Accounts
 
-Multiple accounts are separate sign-ins, switched by the user (one at a time). The harness never
-rotates or pools accounts, combines their limits, or shares them across a team. Sharing logins and evading usage limits break OpenAI's and
-Anthropic's terms.
+Multiple accounts are separate sign-ins, used one at a time and switched by the user. The harness
+never pools accounts, combines their limits, or shares them across a team. One option, off by
+default (Accounts & usage), moves to another signed-in account when the one in use reaches its usage
+limit; it shows a notice each time. Sharing logins and evading usage limits break OpenAI's and
+Anthropic's terms, so whoever turns that option on is responsible for checking that their accounts
+may be used this way.
 
 The network and account policies of the host computer still apply. A portable EXE does not establish
 permission to use an AI service or to send a school project's files to one.

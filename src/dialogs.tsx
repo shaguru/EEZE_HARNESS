@@ -28,11 +28,15 @@ export function AccountsDialog({
   run,
   locked,
   onClose,
+  autoContinue,
+  setAutoContinue,
 }: {
   s: Snapshot;
   run: Run;
   locked: boolean;
   onClose: () => void;
+  autoContinue: boolean;
+  setAutoContinue: (v: boolean) => void;
 }) {
   const c = s.config;
   const [adding, setAdding] = useState<Provider | null>(null);
@@ -71,6 +75,16 @@ export function AccountsDialog({
         you are not using show their last known usage. One account is in use at a time; switching
         keeps your conversation going on the other account.
       </p>
+      <label className="check auto-continue">
+        <input type="checkbox" checked={autoContinue} onChange={(e) => setAutoContinue(e.target.checked)} />
+        <span>
+          When an account reaches its usage limit, continue on another signed-in account automatically
+          <small>
+            Only use this with accounts that are yours to use this way. Check each provider's terms: using several
+            accounts to get past usage limits may not be allowed.
+          </small>
+        </span>
+      </label>
       {login && (
         <div className="login-card" role="status">
           <h3>Finish signing in to {login.provider === "claude" ? "Claude" : "ChatGPT"}</h3>
