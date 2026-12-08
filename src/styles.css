@@ -1261,6 +1261,11 @@ textarea:disabled {
 .check input {
   margin-top: 3px;
 }
+.check small {
+  display: block;
+  font-size: 11px;
+  opacity: 0.75;
+}
 
 /* ---------------------------------------------------------------- status bar + tray */
 .status-bar {

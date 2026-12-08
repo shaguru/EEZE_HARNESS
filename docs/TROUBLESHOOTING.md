@@ -14,7 +14,7 @@ or Advanced). If that's not enough:
 | Sign-in page opens but the app never finishes | Codex: **Sign in with a code**. Claude: paste the code the page shows into the app. Copy the link into another browser if the default one is blocked. |
 | "Can't reach Codex/Claude" | Check internet. If the school uses a proxy, set it in Advanced → Network. |
 | "The school network is checking secure connections" | Add the school certificate (`.pem`) in Advanced → Network. |
-| "Usage limit reached" | Wait for the reset time on the meter, or press **Continue on …** to carry the conversation on with another of your own accounts. |
+| "Usage limit reached" | Wait for the reset time on the meter, or press **Continue on …** to carry the conversation on with another of your own accounts. To have the app do that by itself, tick the option at the top of Accounts & usage. |
 | "Claude is not set up" | Place `claude.exe` next to the app or choose it in Advanced. Claude Code 2.1+ is required. |
 | Codex refuses its program | This build needs the official `codex-cli 0.174.0`. Regenerate `generated/` before using another version. |
 | Claude can't run commands | It needs Git Bash or PowerShell. Include PortableGit in `tools\PortableGit`, or ask IT. |

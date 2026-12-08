@@ -242,7 +242,7 @@ export function explain(
       hint: `Sign in to your ${ACCOUNT_KIND[provider]} account to use ${name}.`,
       action: "signin",
     };
-  if (/rate.?limit|usage limit|limit reached|\b429\b|quota|usage_limit/i.test(t))
+  if (/rate.?limit|usage limit|limit reached|hit your limit|\b429\b|quota|usage_limit/i.test(t))
     return {
       title: "Usage limit reached",
       hint: "Wait until your limit resets (see the usage meter), or continue this conversation on another of your own accounts.",
@@ -296,6 +296,19 @@ export function liveUsage(u: Usage | null | undefined, now = Date.now()): Usage 
     }
   }
   return { ...u, primary: fresh(u.primary), secondary: fresh(u.secondary), limitReached };
+}
+
+/** What the app sends for the student when it carries a conversation on by itself. */
+export const CONTINUE_TEXT = "Please continue where we left off.";
+
+/**
+ * True when the account's allowance is spent. A brief "slow down" from the server (a plain 429)
+ * only counts when the account's own usage also says the limit is reached.
+ */
+export function usageLimitHit(error: string, usage?: Usage | null, now = Date.now()) {
+  if (!error) return false;
+  if (/usage limit|usage_limit|usageLimit|hit your limit|limit reached|quota/i.test(error)) return true;
+  return /rate.?limit|\b429\b/i.test(error) && !!liveUsage(usage, now)?.limitReached;
 }
 
 /** How much the signed-in accounts of one AI have used between them (an average of their bars). */

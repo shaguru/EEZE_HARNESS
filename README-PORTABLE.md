@@ -118,15 +118,21 @@ app with all tools but without their own sign-in, chats or projects, so students
 - **Quick switch:** with more than one account, click your name (top right) to see every account with
   its 5-hour and weekly use, how much they have used together, and click another to switch. When a
   usage limit is reached, the notice offers **Continue on …** your least-used other account.
+- **Continue automatically (off unless you turn it on):** tick **When an account reaches its usage
+  limit, continue on another signed-in account automatically** in Accounts & usage. At a limit the app
+  then moves to your least-used other signed-in account of the same kind and carries the conversation
+  on by sending "Please continue where we left off." A blue notice says when it did. Each account is
+  tried once per message; when all are at their limit the usual notice stays.
 - **Switching keeps your conversation.** Claude reopens the same chat on the other account. Codex
   starts a new chat there and sends the last messages along with your next one.
 - Each account shows its **5-hour** and **weekly** usage and reset times. Limits that are counted
   separately (one model's own limit) get their own bar instead of changing the main ones. An account
   you are not using shows its last known numbers; once its reset time has passed it counts as free again.
 
-One account is in use at a time. The app doesn't pool, combine or rotate accounts, and it doesn't share
-accounts across a team: both OpenAI's and Anthropic's terms forbid sharing logins or using several
-accounts to get around limits. Each person should sign in with their own account.
+One account is in use at a time. The app doesn't pool or combine accounts, it doesn't share accounts
+across a team, and it only moves to another account by itself if you turned that on. Both OpenAI's and
+Anthropic's terms restrict sharing logins and using several accounts to get around limits, so check
+them before turning it on. Each person should sign in with their own account.
 
 ## Settings
 
