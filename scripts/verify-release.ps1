@@ -16,9 +16,9 @@ foreach($name in $exes) {
     } finally { $pe.Dispose() }
 }
 $exe=Join-Path $root 'codex.exe'
-if((& $exe --version).Trim() -ne 'codex-cli 0.163.0') { throw 'Codex version mismatch' }
-$expected='2692C8C7BB2CF8B0AEFE638741FC90236F4B824C59578CE84994F9DE58200993'
-if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $expected) { throw 'Codex SHA-256 differs from the verified official 0.163.0 package' }
+if((& $exe --version).Trim() -ne 'codex-cli 0.174.0') { throw 'Codex version mismatch' }
+$expected='943AD74573CE3D54E8D052600CE1A43E2AEEBA8B9622743915EC4505C94409C4'
+if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $expected) { throw 'Codex SHA-256 differs from the verified official 0.174.0 package' }
 if(Test-Path (Join-Path $root 'data')) {
     $files=@(Get-ChildItem -LiteralPath (Join-Path $root 'data') -Recurse -File -Force)
     if($files.Count -gt 0) { throw 'Release staging data must be blank; refusing to package account or app state' }

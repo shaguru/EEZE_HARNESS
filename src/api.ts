@@ -6,9 +6,18 @@ export type UsageWindow = {
   windowMins?: number | null;
   resetsAt?: number | null;
 };
+/** A limit that is counted apart from the main one, for example one model's own limit. */
+export type OtherLimit = {
+  id: string;
+  name: string;
+  primary?: UsageWindow | null;
+  secondary?: UsageWindow | null;
+  limitReached?: boolean;
+};
 export type Usage = {
   primary?: UsageWindow | null;
   secondary?: UsageWindow | null;
+  other?: OtherLimit[] | null;
   limitReached?: boolean;
   status?: string | null;
   limitResetsAt?: number | null;
@@ -122,6 +131,10 @@ export type Snapshot = {
   projectInfo: { run: string | null; tool?: string; toolReady?: boolean } | null;
   toolsStale: boolean;
   projectsDir: string;
+  /** What the app is doing before the AI starts, e.g. reading a linked page. */
+  status: string | null;
+  /** The next message continues the conversation from the account used before. */
+  carryover: boolean;
 };
 export const toolUsable = (t?: ToolInfo | null) =>
   !!t && (t.state === "ready" || t.state === "system" || (t.id === "rust" && t.state === "partial" && !/too long/.test(t.detail)));
@@ -232,7 +245,7 @@ export function explain(
   if (/rate.?limit|usage limit|limit reached|\b429\b|quota|usage_limit/i.test(t))
     return {
       title: "Usage limit reached",
-      hint: "Wait until your limit resets (see the usage meter), or switch to another of your own accounts.",
+      hint: "Wait until your limit resets (see the usage meter), or continue this conversation on another of your own accounts.",
       action: "accounts",
     };
   if (/certificate|self.signed|UNABLE_TO_VERIFY|CERT_|unknown issuer|tls/i.test(t))
@@ -263,6 +276,58 @@ export function explain(
     return { title: `${name} is not set up`, hint: t, action: "advanced" };
   return { title: "Something needs attention", hint: "" };
 }
+
+/**
+ * Usage as it stands now. Accounts that are not in use only have their last known numbers, so a
+ * window whose reset time has passed counts as empty and a limit that has reset is no longer reached.
+ */
+export function liveUsage(u: Usage | null | undefined, now = Date.now()): Usage | null {
+  if (!u) return null;
+  const over = (w?: UsageWindow | null) => !!w?.resetsAt && w.resetsAt * 1000 <= now;
+  const fresh = (w?: UsageWindow | null) => (w && over(w) ? { ...w, usedPercent: 0, resetsAt: null } : w);
+  let limitReached = !!u.limitReached;
+  if (limitReached) {
+    if (u.limitResetsAt) limitReached = u.limitResetsAt * 1000 > now;
+    else {
+      const all = [u.primary, u.secondary].filter((w): w is UsageWindow => !!w);
+      const full = all.filter((w) => w.usedPercent >= 100);
+      const blocking = full.length ? full : all;
+      if (blocking.length && blocking.every(over)) limitReached = false;
+    }
+  }
+  return { ...u, primary: fresh(u.primary), secondary: fresh(u.secondary), limitReached };
+}
+
+/** How much the signed-in accounts of one AI have used between them (an average of their bars). */
+export function combinedUsage(accounts: Account[]) {
+  const known = accounts
+    .filter((a) => a.email)
+    .map((a) => liveUsage(a.usage))
+    .filter((u): u is Usage => !!u && (!!u.primary || !!u.secondary));
+  if (known.length < 2) return null;
+  const average = (pick: (u: Usage) => UsageWindow | null | undefined) => {
+    const values = known.map(pick).filter((w): w is UsageWindow => !!w).map((w) => Math.max(0, Math.min(100, w.usedPercent)));
+    return values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : null;
+  };
+  return {
+    count: known.length,
+    available: known.filter((u) => !u.limitReached).length,
+    primary: average((u) => u.primary),
+    secondary: average((u) => u.secondary),
+  };
+}
+
+/** Text the app adds after what the student typed (see links.rs). The chat folds it away. */
+const ADDED = ["[Web page details added by RustPortableHarness]", "[Earlier conversation, carried over by RustPortableHarness]"];
+export function splitAdded(text: string): { typed: string; added: string } {
+  const at = ADDED.map((m) => text.indexOf(m)).filter((i) => i >= 0).sort((a, b) => a - b)[0];
+  return at === undefined ? { typed: text, added: "" } : { typed: text.slice(0, at).trimEnd(), added: text.slice(at) };
+}
+/** A rough size of added text in tokens (about four characters each), rounded for display. */
+export const roughTokens = (text: string) => {
+  const n = Math.ceil(text.length / 4);
+  return n < 1000 ? `${Math.max(50, Math.round(n / 50) * 50)}` : `${(n / 1000).toFixed(1)}k`;
+};
 
 export const percentLevel = (p: number) =>
   p >= 90 ? "high" : p >= 70 ? "mid" : "low";

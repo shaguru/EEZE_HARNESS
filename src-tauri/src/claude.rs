@@ -711,6 +711,15 @@ pub fn load_history(home: &Path, cwd: &str, id: &str) -> Result<Vec<Value>, Stri
     Ok(items)
 }
 
+/// Copies a conversation to another account's folder so that account can resume it.
+pub fn copy_session(from: &Path, to: &Path, cwd: &str, id: &str) -> Result<(), String> {
+    let src = session_file(from, cwd, id).ok_or("Conversation not found")?;
+    let folder = src.parent().and_then(|p| p.file_name()).ok_or("Conversation not found")?;
+    let dest = to.join("projects").join(folder);
+    std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+    std::fs::copy(&src, dest.join(format!("{id}.jsonl"))).map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Moves a conversation file into `<account>/archived/` so Claude no longer lists or resumes it.
 pub fn archive_thread(home: &Path, cwd: &str, id: &str) -> Result<(), String> {
     let path = session_file(home, cwd, id).ok_or("Conversation not found")?;
@@ -922,17 +931,35 @@ pub fn usage_from_event(info: &Value) -> Value {
     };
     let mut primary = window("five_hour", 300);
     let mut secondary = window("seven_day", 10080);
+    // Weekly limits for one model (seven_day_opus, seven_day_sonnet) are separate from the overall
+    // weekly limit and are listed beside it instead of overwriting it.
+    let mut other: Vec<Value> = vec![];
+    let mut model_limit = |key: &str, used: i64, resets: &Value| {
+        other.push(json!({"id": key, "name": limit_name(key), "secondary": {"usedPercent": used, "windowMins": 10080, "resetsAt": resets}}));
+    };
+    if let Some(map) = windows.as_object() {
+        for (key, w) in map.iter().filter(|(k, _)| k.starts_with("seven_day_")) {
+            if let Some(p) = percent(&w["utilization"]) {
+                model_limit(key, p, &w["resetsAt"]);
+            }
+        }
+    }
     if primary.is_none() && secondary.is_none() {
         if let Some(p) = percent(&info["utilization"]) {
-            let w = json!({"usedPercent": p, "resetsAt": info["resetsAt"], "windowMins": if info["rateLimitType"] == "five_hour" { 300 } else { 10080 }});
-            if info["rateLimitType"] == "five_hour" {
-                primary = Some(w);
-            } else if info["rateLimitType"].as_str().map(|t| t.starts_with("seven_day")).unwrap_or(false) {
-                secondary = Some(w);
+            let kind = info["rateLimitType"].as_str().unwrap_or("");
+            let w = json!({"usedPercent": p, "resetsAt": info["resetsAt"], "windowMins": if kind == "five_hour" { 300 } else { 10080 }});
+            match kind {
+                "five_hour" => primary = Some(w),
+                "seven_day" => secondary = Some(w),
+                k if k.starts_with("seven_day_") => model_limit(k, p, &info["resetsAt"]),
+                _ => {}
             }
         }
     }
     let mut usage = json!({"status": info["status"], "limitReached": info["status"] == "rejected"});
+    if !other.is_empty() {
+        usage["other"] = json!(other);
+    }
     if let Some(p) = primary {
         usage["primary"] = p;
     }
@@ -943,6 +970,14 @@ pub fn usage_from_event(info: &Value) -> Value {
         usage["limitResetsAt"] = info["resetsAt"].clone();
     }
     usage
+}
+
+fn limit_name(key: &str) -> String {
+    match key {
+        "seven_day_opus" => "Opus".into(),
+        "seven_day_sonnet" => "Sonnet".into(),
+        k => k.trim_start_matches("seven_day_").replace('_', " "),
+    }
 }
 
 pub fn normalize_models(models: &Value) -> Vec<Value> {
@@ -1105,8 +1140,12 @@ pub fn handle(r: &mut Runtime, frame: &Value) -> Option<Value> {
             }
         }
         "rate_limit_event" => {
-            let usage = usage_from_event(&frame["rate_limit_info"]);
+            let mut usage = usage_from_event(&frame["rate_limit_info"]);
+            let other = usage.as_object_mut().and_then(|u| u.remove("other"));
             r.set_usage("claude", usage, true);
+            for limit in other.as_ref().and_then(Value::as_array).into_iter().flatten() {
+                r.set_other_usage("claude", limit.clone());
+            }
         }
         "control_request" => {
             let rid = frame["request_id"].as_str().unwrap_or("").to_string();
@@ -1262,6 +1301,30 @@ mod tests {
         assert_eq!(a.usage.as_ref().unwrap()["primary"]["usedPercent"], 90);
         assert_eq!(a.usage.as_ref().unwrap()["secondary"]["usedPercent"], 10, "absent windows keep their last value");
         assert!(r.config_dirty);
+        // A weekly limit for one model is not the overall weekly limit.
+        handle(&mut r, &json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"seven_day_opus","utilization":0.8,"resetsAt":300}}));
+        let a = r.view.config.active_account("claude");
+        let usage = a.usage.as_ref().unwrap();
+        assert_eq!(usage["secondary"]["usedPercent"], 10);
+        assert_eq!(usage["other"][0]["name"], "Opus");
+        assert_eq!(usage["other"][0]["secondary"]["usedPercent"], 80);
+        handle(&mut r, &json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day","utilization":0.2,"resetsAt":200}}));
+        let a = r.view.config.active_account("claude");
+        assert_eq!(a.usage.as_ref().unwrap()["secondary"]["usedPercent"], 20);
+        assert_eq!(a.usage.as_ref().unwrap()["other"].as_array().unwrap().len(), 1);
+    }
+    #[test]
+    fn a_conversation_can_be_copied_to_another_account() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let cwd = r"C:\proj";
+        let id = "11111111-2222-4333-8444-555555555555";
+        let dir = a.path().join("projects").join(sanitize_cwd(cwd));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{id}.jsonl")), r#"{"type":"user","message":{"role":"user","content":"hello there"},"uuid":"u1"}"#).unwrap();
+        copy_session(a.path(), b.path(), cwd, id).unwrap();
+        assert_eq!(list_threads(b.path(), cwd)[0]["name"], "hello there");
+        assert_eq!(load_history(b.path(), cwd, id).unwrap().len(), 1);
+        assert!(copy_session(a.path(), b.path(), cwd, "22222222-2222-4333-8444-555555555555").is_err());
     }
     #[test]
     fn api_errors_become_notices_not_chat_messages() {

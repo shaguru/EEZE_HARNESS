@@ -15,7 +15,7 @@ function Require-Command($Name) { if (-not (Get-Command $Name -ErrorAction Silen
 Require-Command node; Require-Command npm; Require-Command cargo
 if ([string]::IsNullOrWhiteSpace($CodexExecutable)) { $CodexExecutable = (Get-Command codex -ErrorAction Stop).Source; if ($CodexExecutable.EndsWith('.ps1')) { $CodexExecutable = Join-Path (Split-Path $CodexExecutable) 'node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe' } }
 $CodexExecutable = (Resolve-Path $CodexExecutable).Path
-$version = (& $CodexExecutable --version).Trim(); if ($version -ne 'codex-cli 0.163.0') { throw "Expected codex-cli 0.163.0, got $version" }
+$version = (& $CodexExecutable --version).Trim(); if ($version -ne 'codex-cli 0.174.0') { throw "Expected codex-cli 0.174.0, got $version" }
 if ($ClaudeExecutable) {
   $ClaudeExecutable = (Resolve-Path $ClaudeExecutable).Path
   $env:DISABLE_AUTOUPDATER = '1'

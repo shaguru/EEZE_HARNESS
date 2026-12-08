@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ACCOUNT_KIND,
+  combinedUsage,
   PRESETS,
   PROVIDER_NAME,
   call,
@@ -67,7 +68,8 @@ export function AccountsDialog({
     <Modal title="Accounts & usage" className="accounts-dialog" onClose={onClose}>
       <p className="hint">
         Each person should sign in with their own account. Usage updates while you chat. Accounts
-        you are not using show their last known usage.
+        you are not using show their last known usage. One account is in use at a time; switching
+        keeps your conversation going on the other account.
       </p>
       {login && (
         <div className="login-card" role="status">
@@ -132,6 +134,16 @@ export function AccountsDialog({
               ＋ Add account
             </button>
           </div>
+          {(() => {
+            const t = combinedUsage(c.accounts.filter((a) => a.provider === p));
+            return t ? (
+              <p className="hint together">
+                Together, your {t.count} signed-in {ACCOUNT_KIND[p]} accounts have used about{" "}
+                {t.primary == null ? "–" : `${t.primary}%`} of their 5-hour and {t.secondary == null ? "–" : `${t.secondary}%`} of
+                their weekly allowance. {t.available} of {t.count} can be used right now.
+              </p>
+            ) : null;
+          })()}
           {p === "claude" && s.engines && s.engines.claudeFound === false && (
             <p className="sensitive">Claude is not included in this copy of the app. Ask your teacher, or choose claude.exe in Settings → Advanced.</p>
           )}

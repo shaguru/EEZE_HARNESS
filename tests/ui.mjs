@@ -50,7 +50,7 @@ const fixture = {
     caCertificate: null,
   },
   root: "C:\\Portable",
-  binary: { path: "C:\\Portable\\codex.exe", version: "codex-cli 0.163.0", sha256: "fixture" },
+  binary: { path: "C:\\Portable\\codex.exe", version: "codex-cli 0.174.0", sha256: "fixture" },
   models: [{ id: "discovered-model", model: "discovered-model", displayName: "Discovered model" }],
   account: { account: { type: "chatgpt", email: "student@school.edu" } },
   login: null,
@@ -95,6 +95,8 @@ const fixture = {
   ],
   jobs: [],
   projectInfo: { run: "uv run main.py", tool: "python", toolReady: true },
+  status: null,
+  carryover: false,
   toolsStale: false,
   projectsDir: "C:\\Portable\\projects",
 };
@@ -395,6 +397,61 @@ try {
     await page.waitForFunction(() => window.__testCalls.some((c) => c.command === "connect"), null, { timeout: 3000 });
     await update((f) => {
       f.config.accounts = f.config.accounts.filter((a) => a.id !== "codex-2");
+    });
+  });
+  await check("Page details the app adds to a message are folded away with their size", async () => {
+    await update((f) => {
+      f.items.push({
+        id: "user-link",
+        type: "userMessage",
+        content: [{ type: "text", text: "On https://vai.tools/aisearch/ we want the Pocket Jarvis\n\n[Web page details added by RustPortableHarness]\n" + "stack details ".repeat(400) }],
+      });
+      f.status = "Reading the linked page…";
+    });
+    await page.getByText("we want the Pocket Jarvis").waitFor();
+    const summary = page.locator(".added-context summary");
+    await summary.waitFor();
+    if (!/about 1[.]4k tokens/.test(await summary.textContent())) throw Error(`size missing: ${await summary.textContent()}`);
+    if (await page.locator(".added-context pre").isVisible()) throw Error("added details should start folded");
+    if (await page.locator(".message.user .markdown").last().getByText("stack details").count()) throw Error("added details leaked into the message");
+    await page.locator(".working").getByText("Reading the linked page…").waitFor();
+    await update((f) => {
+      f.status = null;
+    });
+  });
+  await check("Accounts together: stale limits expire, and a limit offers to continue on another account", async () => {
+    await clearCalls();
+    const past = Math.floor(Date.now() / 1000) - 120;
+    await update(`(f) => {
+      f.config.accounts.push({ id: "codex-2", provider: "codex", label: "Second ChatGPT", email: "second@school.edu", plan: "plus", usage: { primary: { usedPercent: 100, windowMins: 300, resetsAt: ${past} }, secondary: { usedPercent: 30, windowMins: 10080, resetsAt: ${past + 86400 * 3} }, limitReached: true, other: [{ id: "codex_spark", name: "Spark", primary: { usedPercent: 77, windowMins: 300, resetsAt: null } }] }, usageAt: ${past - 600} });
+      f.error = "You've hit your usage limit. Try again later.";
+      f.carryover = true;
+    }`);
+    await page.getByText("Usage limit reached").waitFor();
+    // The second account's 5-hour window reset two minutes ago, so it is usable again.
+    await page.locator(".account-chip").click();
+    const item = page.getByRole("menuitemradio", { name: /Second ChatGPT/ });
+    await item.waitFor();
+    if (!/5h 0% · Wk 30%/.test(await item.textContent())) throw Error(`stale limit shown: ${await item.textContent()}`);
+    const together = await page.locator(".switch-together").textContent();
+    if (!/5h 21% · Wk 24% used across 2 accounts/.test(together)) throw Error(`together line wrong: ${together}`);
+    await page.locator(".account-chip").click();
+    await page.getByText("Usage limit reached").waitFor();
+    await page.locator(".notice.error").getByRole("button", { name: "Continue on Second ChatGPT" }).click();
+    await page.waitForFunction(() => window.__testCalls.some((c) => c.command === "connect"), null, { timeout: 3000 });
+    if ((await calls("switch_account"))[0]?.args?.id !== "codex-2") throw Error("did not switch to the spare account");
+    await page.getByText("Your next message continues the earlier conversation on this account.").waitFor();
+    await page.waitForFunction(() => document.querySelector(".composer textarea")?.value === "Please continue where we left off.", null, { timeout: 3000 });
+    await page.locator(".usage-meter").click();
+    await page.getByRole("heading", { name: "Accounts & usage" }).waitFor();
+    await page.locator(".accounts-dialog .usage-line", { hasText: "Spark 5-hour" }).waitFor();
+    await page.getByText(/Together, your 2 signed-in ChatGPT accounts/).waitFor();
+    await page.getByRole("button", { name: "Close dialog" }).click();
+    await page.locator(".composer textarea").fill("");
+    await update((f) => {
+      f.config.accounts = f.config.accounts.filter((a) => a.id !== "codex-2");
+      f.error = null;
+      f.carryover = false;
     });
   });
   await check("Microphone opens Programming tools when Dictation is not set up", async () => {

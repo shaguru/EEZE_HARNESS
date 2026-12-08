@@ -1,6 +1,6 @@
-//! Stable subset generated from the companion 0.163.0 schemas; raw protocol stays in Rust.
+//! Stable subset generated from the companion 0.174.0 schemas; raw protocol stays in Rust.
 use serde_json::{json, Value};
-pub const CODEX_VERSION: &str = "codex-cli 0.163.0";
+pub const CODEX_VERSION: &str = "codex-cli 0.174.0";
 pub fn capabilities() -> Vec<String> {
     let schema: Value = serde_json::from_str(include_str!(
         "../../generated/json-schema/ClientRequest.json"

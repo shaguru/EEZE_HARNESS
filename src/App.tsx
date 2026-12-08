@@ -7,10 +7,14 @@ import {
   PRESETS,
   PROVIDER_NAME,
   call,
+  combinedUsage,
   explain,
+  liveUsage,
   prefsOf,
   presetOf,
   presetsFor,
+  roughTokens,
+  splitAdded,
   type Approval,
   type Config,
   type Provider,
@@ -149,12 +153,32 @@ export default function App() {
   const sameKind = (config?.accounts || []).filter((a) => a.provider === provider);
   /** The least-used other signed-in account of this AI, offered when a limit is hit. */
   const spare = sameKind
-    .filter((a) => a.id !== activeAccount?.id && a.email && !a.usage?.limitReached)
-    .sort((a, b) => (a.usage?.primary?.usedPercent ?? 0) - (b.usage?.primary?.usedPercent ?? 0))[0];
+    .filter((a) => a.id !== activeAccount?.id && a.email && !liveUsage(a.usage)?.limitReached)
+    .sort((a, b) => (liveUsage(a.usage)?.primary?.usedPercent ?? 0) - (liveUsage(b.usage)?.primary?.usedPercent ?? 0))[0];
+  const together = combinedUsage(sameKind);
+  /**
+   * Makes another account the one in use and keeps the conversation going there: Claude reopens
+   * the same chat; Codex gets the last messages along with the next message.
+   */
   async function switchTo(id: string) {
     setSwitcher(false);
     if (id === activeAccount?.id) return;
-    if (await run("switch_account", { id })) await run("connect");
+    setError("");
+    setPending(true);
+    let reopen: string | null = null;
+    try {
+      reopen = await call<string | null>("switch_account", { id });
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+      await refresh().catch(() => {});
+      return;
+    } finally {
+      setPending(false);
+    }
+    if (!(await run("connect"))) return;
+    if (reopen) await run("open_thread", { id: reopen, more: false });
+    else if ((await call<Snapshot>("snapshot")).carryover) setText((t) => (t.trim() ? t : "Please continue where we left off."));
   }
 
   // Connect once at start (and the button stays available) so students go straight to chatting.
@@ -699,8 +723,9 @@ export default function App() {
               <div className="switcher" role="menu" aria-label={`${PROVIDER_NAME[provider]} accounts`}>
                 <div className="eyebrow">{PROVIDER_NAME[provider].toUpperCase()} ACCOUNTS · ONE IN USE AT A TIME</div>
                 {sameKind.map((a) => {
-                  const p = a.usage?.primary?.usedPercent;
-                  const w = a.usage?.secondary?.usedPercent;
+                  const live = liveUsage(a.usage);
+                  const p = live?.primary?.usedPercent;
+                  const w = live?.secondary?.usedPercent;
                   return (
                     <button
                       key={a.id}
@@ -716,7 +741,7 @@ export default function App() {
                         <small>{a.email || "Not signed in"}</small>
                       </span>
                       <span className="switch-usage">
-                        {a.usage?.limitReached ? (
+                        {live?.limitReached ? (
                           <small className="bad">limit reached</small>
                         ) : (
                           <small>
@@ -727,6 +752,13 @@ export default function App() {
                     </button>
                   );
                 })}
+                {together && (
+                  <div className="switch-together">
+                    Together: 5h {together.primary == null ? "–" : `${together.primary}%`} · Wk{" "}
+                    {together.secondary == null ? "–" : `${together.secondary}%`} used across {together.count} accounts.
+                    Switching keeps your conversation.
+                  </div>
+                )}
                 <button
                   className="ghost full"
                   onClick={() => {
@@ -883,7 +915,7 @@ export default function App() {
                 )}
                 {info.action === "accounts" && spare && (
                   <button className="send" disabled={locked} onClick={() => switchTo(spare.id)}>
-                    Switch to {spare.label}
+                    Continue on {spare.label}
                   </button>
                 )}
                 {info.action === "accounts" && (
@@ -974,20 +1006,36 @@ export default function App() {
                     <div className="message-meta">
                       {item.type === "userMessage" ? "You" : item.type === "plan" ? `${PROVIDER_NAME[provider]} · plan` : PROVIDER_NAME[provider]}
                     </div>
-                    <div className="markdown">
-                      {markdown(
-                        item.type === "userMessage"
-                          ? item.content?.filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n") || ""
-                          : item.text || "",
-                      )}
-                    </div>
+                    {item.type === "userMessage" ? (
+                      (() => {
+                        const full = item.content?.filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n") || "";
+                        const { typed, added } = splitAdded(full);
+                        return (
+                          <>
+                            <div className="markdown">{markdown(typed)}</div>
+                            {added && (
+                              <details className="added-context">
+                                <summary>Details the app added for the AI (about {roughTokens(added)} tokens)</summary>
+                                <pre>{added}</pre>
+                              </details>
+                            )}
+                          </>
+                        );
+                      })()
+                    ) : (
+                      <div className="markdown">{markdown(item.text || "")}</div>
+                    )}
                   </div>
                 </article>
               ))}
-              {busy && (
+              {(busy || s?.status) && (
                 <div className="working" role="status">
                   <span className="dots"><i /><i /><i /></span>
-                  {s?.lifecycle === "Waiting for Approval" ? "Waiting for your answer…" : `${PROVIDER_NAME[provider]} is working…`}
+                  {s?.status
+                    ? s.status
+                    : s?.lifecycle === "Waiting for Approval"
+                      ? "Waiting for your answer…"
+                      : `${PROVIDER_NAME[provider]} is working…`}
                 </div>
               )}
             </div>
@@ -1061,6 +1109,11 @@ export default function App() {
                 >
                   Let Codex edit this project
                 </button>
+              </div>
+            )}
+            {s?.carryover && (
+              <div className="composer-banner" role="note">
+                <span>Your next message continues the earlier conversation on this account.</span>
               </div>
             )}
             <textarea
