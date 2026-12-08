@@ -14,7 +14,7 @@ panel. See [README-PORTABLE.md](README-PORTABLE.md) for the user guide and
 ## Development
 
 Use Windows 10/11 x64 with Rust stable MSVC, Node.js LTS, and the WebView2 Runtime. This repository was
-built with Rust 1.99.1, Node 22.12.0, npm 11.1.0, Tauri 2.12.5, Codex CLI 0.163.0 and Claude Code 2.1.308.
+built with Rust 1.99.1, Node 22.12.0, npm 11.1.0, Tauri 2.12.5, Codex CLI 0.174.0 and Claude Code 2.1.308.
 
 ```powershell
 npm ci

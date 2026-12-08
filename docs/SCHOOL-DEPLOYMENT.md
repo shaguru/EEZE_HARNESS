@@ -70,7 +70,7 @@ installer, administrator rights, registry changes, PATH entries or services. It 
 | PowerShell is blocked by policy | Terminal or AI commands fail | PowerShell 7 from Programming tools usually runs; if Group Policy blocks it too, Terminal falls back to Command Prompt. The app never changes execution policy beyond its own windows (RemoteSigned). |
 | `npx convex dev` asks to sign in | Questions in the Run window | That's normal the first time: sign in to Convex in the browser and answer in the console. For deploying without questions, put a deploy key in `.env.local` (`CONVEX_DEPLOY_KEY=…`) and run `npx convex deploy`. |
 | Wrong PC clock | Secure-connection or sign-in errors | Fix the clock; certificates and sign-in depend on it. |
-| Newer `claude.exe` changes its output format | Claude errors after an update | Keep the version you tested in the ZIP. The app needs Claude Code 2.1 or newer. Codex is pinned to 0.163.0. |
+| Newer `claude.exe` changes its output format | Claude errors after an update | Keep the version you tested in the ZIP. The app needs Claude Code 2.1 or newer. Codex is pinned to 0.174.0. |
 
 ## Privacy and data
 

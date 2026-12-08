@@ -1,5 +1,5 @@
 use crate::{
-    claude, netenv, scaffold,
+    claude, links, netenv, scaffold,
     state::Job,
     tools::{self, Layout},
     portable_paths::{
@@ -8,7 +8,7 @@ use crate::{
     },
     protocol,
     rpc_transport::{EventHandler, Rpc},
-    state::{codex_usage, BinaryInfo, Runtime, Shared, Snapshot},
+    state::{codex_usage_read, BinaryInfo, Runtime, Shared, Snapshot},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -237,6 +237,9 @@ async fn stop_engines(s: &AppState) {
     }
 }
 fn reset_view(r: &mut Runtime, lifecycle: &str) {
+    r.carryover = None;
+    r.view.carryover = false;
+    r.view.status = None;
     r.view.lifecycle = lifecycle.into();
     r.view.models.clear();
     r.view.threads.clear();
@@ -321,7 +324,7 @@ async fn refresh_codex_account(
             apply_codex_account(r, a);
         }
         if let Ok(l) = limits {
-            r.set_usage("codex", codex_usage(&l["rateLimits"]), false);
+            r.set_usage("codex", codex_usage_read(&l), false);
         }
         r.changed(app);
         std::mem::take(&mut r.config_dirty).then(|| r.view.config.clone())
@@ -558,6 +561,8 @@ async fn set_project(s: &AppState, path: String) -> Result<(), String> {
         }
         r.view.config.selected_project = Some(canonical);
         r.view.config.selected_thread = None;
+        r.carryover = None;
+        r.view.carryover = false;
         r.view.thread_id = None;
         r.view.items.clear();
         r.view.diff.clear();
@@ -726,7 +731,13 @@ pub async fn open_thread(
 ) -> Result<(), String> {
     let _op = s.operation.lock().await;
     {
-        idle(&s.shared.lock().unwrap())?;
+        let mut r = s.shared.lock().unwrap();
+        idle(&r)?;
+        // A carried-over conversation belongs in a new chat, not in an older one being reopened.
+        if id.is_some() && !more {
+            r.carryover = None;
+            r.view.carryover = false;
+        }
     }
     if provider(&s) == "claude" {
         return open_claude_thread(&app, &s, id, more).await;
@@ -1059,6 +1070,10 @@ pub async fn send_turn(app: AppHandle, s: State<'_, AppState>, text: String) -> 
     if text.trim().is_empty() || text.len() > 128 * 1024 {
         return Err("Enter a message shorter than 128 KiB".into());
     }
+    {
+        idle(&s.shared.lock().unwrap())?;
+    }
+    let text = add_context(&app, &s, text).await;
     if provider(&s) == "claude" {
         return send_claude_turn(&app, &s, text).await;
     }
@@ -1108,6 +1123,68 @@ pub async fn send_turn(app: AppHandle, s: State<'_, AppState>, text: String) -> 
     }
     changed(&s, &app);
     Ok(())
+}
+/// Adds what the AI needs but the student did not type: details of linked web pages (links.rs)
+/// and, in the first message after switching accounts, the conversation so far.
+async fn add_context(app: &AppHandle, s: &AppState, text: String) -> String {
+    let mut text = text;
+    if let (Ok(project), false) = (project(s), links::find_links(&text).is_empty()) {
+        s.shared.lock().unwrap().view.status = Some("Reading the linked page…".into());
+        changed(s, app);
+        let net = netenv::network_env(&config(s), Some(&s.paths.data.join("temp")));
+        let cache = s.paths.data.join("temp").join("links");
+        let (out, notes) = links::augment(&text, Path::new(&project), &net, &cache).await;
+        text = out;
+        let mut r = s.shared.lock().unwrap();
+        r.view.status = None;
+        for n in notes {
+            let id = r.next_id("link");
+            r.view.items.push(json!({
+                "id": id, "type": "toolCall", "tool": "Read web page", "input": {"url": n.url},
+                "status": if n.ok { "completed" } else { "failed" }, "aggregatedOutput": n.summary,
+            }));
+        }
+    }
+    let carry = {
+        let mut r = s.shared.lock().unwrap();
+        r.view.carryover = false;
+        r.carryover.take()
+    };
+    if let Some(earlier) = carry {
+        text = format!(
+            "{text}\n\n{}\nThis conversation began on another of the student's own accounts. The project files on disk are up to date; read them before changing anything. The last messages were:\n\n{earlier}",
+            links::CARRY_MARKER
+        );
+    }
+    text
+}
+/// What lets a conversation continue on another account.
+enum Carry {
+    /// The conversation file was copied; reopen this thread.
+    Resume(String),
+    /// The last messages, to be sent along with the next message.
+    Text(String),
+}
+fn carry_over(s: &AppState, to: &Account) -> Option<Carry> {
+    let (items, thread, from) = {
+        let r = s.shared.lock().unwrap();
+        (r.view.items.clone(), r.view.thread_id.clone(), r.view.config.active_account(&to.provider))
+    };
+    if !items.iter().any(|i| i["type"] == "userMessage") {
+        return None;
+    }
+    if to.provider == "claude" {
+        // Claude keeps each conversation in one file, so the other account can resume it exactly.
+        if let (Some(thread), Ok(project), Ok(old), Ok(new)) =
+            (thread, project(s), s.paths.account_home(&from), s.paths.account_home(to))
+        {
+            if claude::copy_session(&old, &new, &project, &thread).is_ok() {
+                return Some(Carry::Resume(thread));
+            }
+        }
+    }
+    let text = crate::state::conversation_tail(&items);
+    (!text.is_empty()).then_some(Carry::Text(text))
 }
 async fn send_claude_turn(app: &AppHandle, s: &AppState, text: String) -> Result<(), String> {
     {
@@ -1487,7 +1564,7 @@ pub async fn choose_binary(
         .set_title(if claude {
             "Select the official Claude Code program (claude.exe)"
         } else {
-            "Select official Codex 0.163.0 x64 executable"
+            "Select official Codex 0.174.0 x64 executable"
         })
         .add_filter("Windows program", &["exe"])
         .pick_file()
@@ -1800,7 +1877,7 @@ pub async fn switch_account(
     app: AppHandle,
     s: State<'_, AppState>,
     id: String,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let _op = s.operation.lock().await;
     {
         idle(&s.shared.lock().unwrap())?;
@@ -1813,11 +1890,14 @@ pub async fn switch_account(
     let current = provider(&s) == account.provider;
     let already = config(&s).active_account(&account.provider).id == id;
     if already {
-        return Ok(());
+        return Ok(None);
     }
+    // The open conversation continues on the account being switched to.
+    let carry = if current { carry_over(&s, &account) } else { None };
     if current {
         stop_engines(&s).await;
     }
+    let mut reopen = None;
     {
         let mut r = s.shared.lock().unwrap();
         if account.provider == "codex" {
@@ -1828,11 +1908,19 @@ pub async fn switch_account(
         if current {
             reset_view(&mut r, "Stopped");
             r.view.config.selected_thread = None;
+            match carry {
+                Some(Carry::Resume(thread)) => reopen = Some(thread),
+                Some(Carry::Text(text)) => {
+                    r.carryover = Some(text);
+                    r.view.carryover = true;
+                }
+                None => {}
+            }
         }
     }
     save(&s)?;
     changed(&s, &app);
-    Ok(())
+    Ok(reopen)
 }
 #[tauri::command]
 pub async fn rename_account(
@@ -1964,7 +2052,7 @@ pub async fn refresh_usage(app: AppHandle, s: State<'_, AppState>) -> Result<(),
             if let Some(acc) = r.view.config.account_mut(&account.id) {
                 acc.email = a["account"]["email"].as_str().map(str::to_string);
                 acc.plan = a["account"]["planType"].as_str().map(str::to_string);
-                acc.usage = Some(codex_usage(&l["rateLimits"]));
+                acc.usage = Some(codex_usage_read(&l));
                 acc.usage_at = Some(now);
             }
         }

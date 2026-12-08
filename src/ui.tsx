@@ -4,6 +4,7 @@ import {
   type Approval,
   type Job,
   type Usage,
+  liveUsage,
   percentLevel,
   resetText,
   windowLabel,
@@ -101,13 +102,19 @@ function Bar({ label, w }: { label: string; w?: { usedPercent: number; resetsAt?
   );
 }
 
-export function UsageBars({ usage, usageAt }: { usage: Usage | null; usageAt?: number | null }) {
-  if (!usage || (!usage.primary && !usage.secondary))
+export function UsageBars({ usage: stored, usageAt }: { usage: Usage | null; usageAt?: number | null }) {
+  const usage = liveUsage(stored);
+  if (!usage || (!usage.primary && !usage.secondary && !usage.other?.length))
     return <p className="hint usage-none">No usage seen yet. It appears after you send a message with this account.</p>;
   return (
     <div className="usage-bars">
       <Bar label={windowLabel(usage.primary, "5-hour")} w={usage.primary} />
       <Bar label={windowLabel(usage.secondary, "Weekly")} w={usage.secondary} />
+      {(usage.other || []).flatMap((o) =>
+        [o.primary, o.secondary].map((w, i) =>
+          w ? <Bar key={`${o.id}-${i}`} label={`${o.name} ${windowLabel(w, "").toLowerCase()}`.trim()} w={w} /> : null,
+        ),
+      )}
       {usage.limitReached && (
         <p className="usage-limit">Limit reached{usage.limitResetsAt ? ` · ${resetText(usage.limitResetsAt)}` : ""}</p>
       )}
@@ -118,7 +125,7 @@ export function UsageBars({ usage, usageAt }: { usage: Usage | null; usageAt?: n
 
 /** Compact two-line meter for the top bar; the click opens the accounts panel. */
 export function UsageMeter({ account, onOpen }: { account: Account | null; onOpen: () => void }) {
-  const u = account?.usage;
+  const u = liveUsage(account?.usage);
   const rows = [
     { short: "5h", w: u?.primary, fallback: "5-hour" },
     { short: "Wk", w: u?.secondary, fallback: "Weekly" },

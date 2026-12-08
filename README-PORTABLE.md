@@ -51,6 +51,25 @@ Git repository**. Every project gets `AGENTS.md` and `CLAUDE.md` notes so the AI
 - **Terminal** opens a console in the project folder where `python`, `uv`, `cargo`, `git`, `node`,
   `npm`, `npx` and `pwsh` all work.
 
+## Building from a web page
+
+Paste a link in your message and say what you want, for example:
+
+> On this page https://vai.tools/aisearch/ we want to do the Pocket Jarvis. Can you build it?
+
+The app reads the page first and gives the AI the part you asked about: the matching entry, and the
+GitHub projects, model files, licences and hardware notes of everything that entry is made of. The AI
+then clones those projects into the project folder and builds one program from them.
+
+- It works on catalogue pages that only show their content in a browser (the AIs' own web tools see
+  those as empty), and it keeps the cost small: a few thousand tokens per link instead of the whole
+  page. Under your message, **Details the app added for the AI** shows what was added and its size.
+- Name the project the way the page does. If nothing matches, the AI gets the list of names and asks.
+- The page's full data is saved in the project under `.harness/links/` so follow-up questions don't
+  download it again. Up to three links per message; GitHub links are left to the AI, which clones them.
+- Cloning needs **Git** from Programming tools, and the default **Edit files in this project** mode
+  (Codex) or approving the commands (Claude).
+
 ## Programming tools
 
 **Programming tools** (sidebar, or Settings) downloads each tool from its official website, checks it
@@ -97,9 +116,13 @@ app with all tools but without their own sign-in, chats or projects, so students
   account). Each has its own folder, chats and usage history.
 - **Use** switches account. **Sign in** / **Sign out** manage it. Codex also offers **Sign in with a code**.
 - **Quick switch:** with more than one account, click your name (top right) to see every account with
-  its 5-hour and weekly use, and click another to switch. When a usage limit is reached, the notice
-  offers **Switch to …** your least-used other account.
-- Each account shows its **5-hour** and **weekly** usage and reset times.
+  its 5-hour and weekly use, how much they have used together, and click another to switch. When a
+  usage limit is reached, the notice offers **Continue on …** your least-used other account.
+- **Switching keeps your conversation.** Claude reopens the same chat on the other account. Codex
+  starts a new chat there and sends the last messages along with your next one.
+- Each account shows its **5-hour** and **weekly** usage and reset times. Limits that are counted
+  separately (one model's own limit) get their own bar instead of changing the main ones. An account
+  you are not using shows its last known numbers; once its reset time has passed it counts as free again.
 
 One account is in use at a time. The app doesn't pool, combine or rotate accounts, and it doesn't share
 accounts across a team: both OpenAI's and Anthropic's terms forbid sharing logins or using several
@@ -117,7 +140,7 @@ settings, diagnostics and wiping an account.
 RustPortableHarness/
   RustPortableHarness.exe
   START-HERE.txt                     # the short version of this page
-  codex.exe                          # official Codex CLI 0.163.0 x64
+  codex.exe                          # official Codex CLI 0.174.0 x64
   claude.exe                         # official Claude Code 2.1+ (only in the Claude build)
   tools/                             # Python, Rust, Git, PowerShell, Node.js, Dictation (added by Programming tools)
   projects/                          # new projects go here by default

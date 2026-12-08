@@ -1,5 +1,6 @@
 mod claude;
 mod commands;
+mod links;
 mod netenv;
 mod portable_paths;
 mod protocol;
